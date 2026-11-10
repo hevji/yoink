@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yoink"
+version = "2.0.0"
+description = "Download video and audio from YouTube, YouTube Music and Spotify"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "yt-dlp>=2025.1.1",
+    "ytmusicapi>=1.10.0",
+    "spotifyscraper>=3.9.0",
+]
+
+[project.scripts]
+yoink = "yoink.cli:main"
+
+[tool.setuptools]
+packages = ["yoink"]

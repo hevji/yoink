@@ -1,0 +1,3 @@
+yt-dlp>=2025.1.1
+ytmusicapi>=1.10.0
+spotifyscraper>=3.9.0
