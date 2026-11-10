@@ -14,6 +14,10 @@ from .urls import UrlInfo
 class YTMusicError(RuntimeError):
     """A clean, user-facing YouTube Music error."""
 
+# Below this, a candidate is treated as a mismatch rather than downloading
+# something unrelated.
+_MIN_MATCH_SCORE = 0.75
+
 
 @dataclass(slots=True)
 class Collection:
@@ -105,6 +109,12 @@ class YTMusicSource:
         except Exception as exc:
             raise YTMusicError(f"Could not start YouTube Music: {exc}") from exc
 
+    @staticmethod
+    def _clean_query(query: str) -> str:
+        # Punctuation like ", -" (common in phonk artist names) derails the
+        # YouTube Music search, so it never sees the real song.
+        return " ".join(re.sub(r"[^\w\s]+", " ", query).split())
+
     def resolve(self, info: UrlInfo, limit: int | None = None) -> Collection:
         try:
             if info.kind == "playlist":
@@ -138,25 +148,29 @@ class YTMusicSource:
 
     def search_track(self, track: Track) -> Track | None:
         """Find the best matching song on YouTube Music."""
-        query = track.search_query
-        results: list[dict] = []
+        query = self._clean_query(track.search_query)
+        best = None
         try:
             results = self._api.search(query, filter="songs", limit=5)
+            candidates = self._candidates(results)
+            if candidates:
+                best = max(candidates, key=lambda item: _score(track, item))
         except Exception as exc:
             raise YTMusicError(f"YouTube Music search failed: {exc}") from exc
 
-        candidates = self._candidates(results)
-        if not candidates:
+        if best is None or _score(track, best) < _MIN_MATCH_SCORE:
+            # Nothing solid from the songs filter; try unfiltered results too.
             try:
                 results = self._api.search(query, filter=None, limit=5)
             except Exception as exc:
                 raise YTMusicError(f"YouTube Music search failed: {exc}") from exc
             candidates = self._candidates(results)
+            if candidates:
+                best = max(candidates, key=lambda item: _score(track, item))
 
-        if not candidates:
+        if best is None or _score(track, best) < _MIN_MATCH_SCORE:
+            # Better to refuse than download the wrong song.
             return None
-
-        best = max(candidates, key=lambda item: _score(track, item))
         return _to_track(best)
 
     @staticmethod
