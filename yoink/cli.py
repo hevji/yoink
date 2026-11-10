@@ -95,6 +95,18 @@ def _build_parser() -> argparse.ArgumentParser:
         help="audio bitrate (default: from config, normally 192)",
     )
     parser.add_argument(
+        "--sponsorblock",
+        metavar="CATS",
+        help="comma-separated SponsorBlock categories to remove (e.g. sponsor,intro,outro)",
+    )
+    parser.add_argument(
+        "--parallel",
+        type=_positive_int,
+        default=1,
+        metavar="N",
+        help="concurrent playlist downloads (default: 1, max: 4)",
+    )
+    parser.add_argument(
         "--verbose",
         action="store_true",
         help="show yt-dlp output (useful for debugging)",
@@ -235,6 +247,9 @@ def _download_spotify(
         console.error(str(exc))
         return 1
 
+    sponsorblock = _parse_sponsorblock(args.sponsorblock)
+    parallel = min(args.parallel, 4) if hasattr(args, "parallel") else 1
+
     ok = 0
     failures: list[str] = []
     total = len(collection.tracks)
@@ -262,7 +277,10 @@ def _download_spotify(
         }
         tags = {name: value for name, value in tags.items() if value}
         try:
-            downloader.download(match.url, folder, audio=True, noplaylist=True, tags=tags)
+            downloader.download(
+                match.url, folder, audio=True, noplaylist=True,
+                tags=tags, sponsorblock=sponsorblock, parallel=parallel
+            )
         except DownloadFailed as exc:
             console.error(str(exc))
             failures.append(track.display)
@@ -271,6 +289,13 @@ def _download_spotify(
         ok += 1
 
     return _summary(ok, failures)
+
+
+def _parse_sponsorblock(value: str | None) -> list[str] | None:
+    if not value:
+        return None
+    cats = [c.strip() for c in value.split(",") if c.strip()]
+    return cats or None
 
 
 def _download_ytmusic(
@@ -282,6 +307,8 @@ def _download_ytmusic(
     from .ytmusic import YTMusicError, YTMusicSource
 
     audio = not args.video
+    sponsorblock = _parse_sponsorblock(args.sponsorblock)
+    parallel = min(args.parallel, 4) if hasattr(args, "parallel") else 1
 
     if info.kind not in {"playlist", "album"}:
         # A single song, channel or anything else yt-dlp understands.
@@ -296,6 +323,8 @@ def _download_ytmusic(
                 audio=audio,
                 noplaylist=True if info.kind == "video" else args.no_playlist,
                 limit=args.limit,
+                sponsorblock=sponsorblock,
+                parallel=parallel,
             )
         except DownloadFailed as exc:
             console.error(str(exc))
@@ -337,7 +366,10 @@ def _download_ytmusic(
         }
         tags = {name: value for name, value in tags.items() if value}
         try:
-            downloader.download(track.url, folder, audio=audio, noplaylist=True, tags=tags)
+            downloader.download(
+                track.url, folder, audio=audio, noplaylist=True,
+                tags=tags, sponsorblock=sponsorblock, parallel=parallel
+            )
         except DownloadFailed as exc:
             console.error(str(exc))
             failures.append(track.display)
@@ -358,6 +390,9 @@ def _download_direct(
             console.warn("Cancelled.")
             return 0
 
+    sponsorblock = _parse_sponsorblock(args.sponsorblock)
+    parallel = min(args.parallel, 4) if hasattr(args, "parallel") else 1
+
     try:
         downloader.download(
             info.raw,
@@ -365,6 +400,8 @@ def _download_direct(
             audio=args.audio,
             noplaylist=args.no_playlist,
             limit=args.limit,
+            sponsorblock=sponsorblock,
+            parallel=parallel,
         )
     except DownloadFailed as exc:
         console.error(str(exc))

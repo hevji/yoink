@@ -57,6 +57,9 @@ class SearchTrackTests(unittest.TestCase):
             source = YTMusicSource()
             source._api = mock.Mock()
             source._api.search.side_effect = side_effects
+            # Mock ISRC and yt-dlp fallback to return None (not used in these tests)
+            source._search_by_isrc = mock.Mock(return_value=None)
+            source._search_ytdlp = mock.Mock(return_value=None)
             return source
 
     def test_finds_real_match(self):

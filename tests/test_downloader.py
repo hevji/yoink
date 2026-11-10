@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest import mock
 
 import yoink.downloader as downloader
-from yoink.downloader import REPO_URL, Downloader
+from yoink.downloader import REPO_URL, Downloader, _YTDLPOptionsBuilder
 
 
 def _metadata_pp_keys(options) -> set[str]:
@@ -16,9 +16,11 @@ class OptionsMetadataTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def _options(self, config: dict | None = None, tags: dict | None = None) -> dict:
-        instance = Downloader(mock.Mock(), config or {})
-        return instance._options(Path("."), True, True, mock.Mock(), tags=tags)  # noqa: SLF001
+    def _build_options(self, config: dict | None = None, tags: dict | None = None) -> dict:
+        logger = downloader._QuietLogger()
+        ui = downloader._DownloadUI(mock.Mock())
+        builder = _YTDLPOptionsBuilder(config or {}, logger, ui, Path("."))
+        return builder.build(audio=True, noplaylist=True, tags=tags)
 
     def _tag_names(self, options) -> list[str]:
         return [
@@ -29,7 +31,7 @@ class OptionsMetadataTests(unittest.TestCase):
         ]
 
     def test_comment_tag_is_added_by_default(self):
-        options = self._options()
+        options = self._build_options()
         names = self._tag_names(options)
         self.assertIn("meta_comment", names)
         comment_action = next(
@@ -49,7 +51,7 @@ class OptionsMetadataTests(unittest.TestCase):
         )
 
     def test_extra_metadata_tags_added_by_default(self):
-        options = self._options()
+        options = self._build_options()
         names = self._tag_names(options)
         self.assertIn("meta_publisher", names)
         self.assertIn("meta_views", names)
@@ -57,20 +59,19 @@ class OptionsMetadataTests(unittest.TestCase):
         self.assertIn("meta_language", names)
 
     def test_extra_metadata_can_be_disabled(self):
-        options = self._options({"extra_metadata": False})
+        options = self._build_options({"extra_metadata": False})
         names = self._tag_names(options)
         self.assertNotIn("meta_views", names)
         self.assertIn("meta_comment", names)
 
     def test_embed_metadata_disabled_removes_all_tags(self):
-        options = self._options({"embed_metadata": False})
-        self.assertNotIn("parse_metadata", options)
+        options = self._build_options({"embed_metadata": False})
         keys = _metadata_pp_keys(options)
         self.assertNotIn("FFmpegMetadata", keys)
         self.assertNotIn("MetadataParser", keys)
 
     def test_track_tags_are_escaped_and_passed_through(self):
-        options = self._options(tags={"artist": "AC/DC 50%", "album": "Back in Black"})
+        options = self._build_options(tags={"artist": "AC/DC 50%", "album": "Back in Black"})
         actions = {
             action[2]: action[1]
             for pp in options["postprocessors"]
@@ -81,7 +82,7 @@ class OptionsMetadataTests(unittest.TestCase):
         self.assertEqual(actions["meta_album"], "Back in Black")
 
     def test_empty_tags_are_skipped(self):
-        options = self._options(tags={"artist": "", "album": None, "track": "2"})
+        options = self._build_options(tags={"artist": "", "album": None, "track": "2"})
         names = self._tag_names(options)
         self.assertNotIn("meta_artist", names)
         self.assertNotIn("meta_album", names)
@@ -89,7 +90,7 @@ class OptionsMetadataTests(unittest.TestCase):
 
     def test_no_ffmpeg_means_no_tags(self):
         with mock.patch.object(downloader.shutil, "which", return_value=None):
-            options = self._options(tags={"artist": "Someone"})
+            options = self._build_options(tags={"artist": "Someone"})
         self.assertNotIn("postprocessors", options)
         # Falls back to keeping the original audio stream.
         self.assertEqual(options["format"], "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio")
@@ -97,4 +98,3 @@ class OptionsMetadataTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

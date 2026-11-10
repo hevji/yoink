@@ -1,9 +1,13 @@
-"""yt-dlp wrapper with quiet logging and an integrated progress bar."""
+"""yt-dlp wrapper with quiet logging, parallel playlist downloads, and resume."""
 
 from __future__ import annotations
 
+import asyncio
+import json
 import re
 import shutil
+from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +35,7 @@ _POSTPROCESSOR_LABELS = {
     "FFmpegMetadata": "Writing tags",
     "MetadataParser": "Reading metadata",
     "EmbedThumbnail": "Embedding cover art",
+    "SponsorBlock": "Removing segments",
     "FFmpegVideoConvertor": "Converting video",
     "FFmpegVideoRemuxer": "Remuxing video",
     "FFmpegMerger": "Merging streams",
@@ -38,37 +43,108 @@ _POSTPROCESSOR_LABELS = {
 }
 
 
+class DownloadErrorKind:
+    """Categorised download failures for friendly messages and exit codes."""
+    PRIVATE = "private"
+    UNAVAILABLE = "unavailable"
+    GEO_BLOCKED = "geo_blocked"
+    AGE_GATED = "age_gated"
+    UNSUPPORTED = "unsupported"
+    NO_FORMATS = "no_formats"
+    NETWORK = "network"
+    UNKNOWN = "unknown"
+
+
+# Error classification patterns (longest match wins)
+_ERROR_PATTERNS = (
+    ("private video", DownloadErrorKind.PRIVATE, "This video is private and cannot be downloaded."),
+    ("video unavailable", DownloadErrorKind.UNAVAILABLE, "This video is unavailable (deleted, region-locked or removed)."),
+    ("this video is not available", DownloadErrorKind.GEO_BLOCKED, "This video is not available in your region."),
+    ("sign in", DownloadErrorKind.AGE_GATED, "This video requires sign-in or age verification."),
+    ("age-restricted", DownloadErrorKind.AGE_GATED, "This video requires sign-in or age verification."),
+    ("age restricted", DownloadErrorKind.AGE_GATED, "This video requires sign-in or age verification."),
+    ("confirm your age", DownloadErrorKind.AGE_GATED, "This video requires sign-in or age verification."),
+    ("premieres in", DownloadErrorKind.UNAVAILABLE, "This video has not premiered yet."),
+    ("upcoming", DownloadErrorKind.UNAVAILABLE, "This video has not premiered yet."),
+    ("unsupported url", DownloadErrorKind.UNSUPPORTED, "That URL is not supported."),
+    ("no video formats", DownloadErrorKind.NO_FORMATS, "No downloadable formats were found for that URL."),
+    (
+        "requested format is not available",
+        DownloadErrorKind.NO_FORMATS,
+        "No downloadable format matched. If ffmpeg is missing, install it so "
+        "separate video and audio streams can be merged.",
+    ),
+)
+
+
+@dataclass(slots=True)
+class DownloadProgress:
+    """Persisted playlist download progress for resume capability."""
+    url: str
+    folder: str
+    completed: list[str]  # video IDs or URLs already downloaded
+    total: int
+    failed: list[str]
+
+    @staticmethod
+    def path(folder: Path) -> Path:
+        return folder / ".yoink-progress.json"
+
+    def save(self, folder: Path) -> None:
+        try:
+            with open(self.path(folder), "w", encoding="utf-8") as f:
+                json.dump({
+                    "url": self.url,
+                    "folder": str(folder),
+                    "completed": self.completed,
+                    "total": self.total,
+                    "failed": self.failed,
+                }, f)
+        except OSError:
+            pass  # best effort
+
+    @classmethod
+    def load(cls, folder: Path, url: str) -> "DownloadProgress | None":
+        p = cls.path(folder)
+        if not p.exists():
+            return None
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if data.get("url") != url:
+                return None
+            return cls(
+                url=data["url"],
+                folder=data["folder"],
+                completed=data.get("completed", []),
+                total=data.get("total", 0),
+                failed=data.get("failed", []),
+            )
+        except (OSError, json.JSONDecodeError, KeyError):
+            return None
+
+    def clear(self, folder: Path) -> None:
+        with suppress(OSError):
+            self.path(folder).unlink(missing_ok=True)
+
+
+class DownloadErrorKind:
+    """Categorised download failures for friendly messages and exit codes."""
+    PRIVATE = "private"
+    UNAVAILABLE = "unavailable"
+    GEO_BLOCKED = "geo_blocked"
+    AGE_GATED = "age_gated"
+    UNSUPPORTED = "unsupported"
+    NO_FORMATS = "no_formats"
+    NETWORK = "network"
+    UNKNOWN = "unknown"
+
+
 class DownloadFailed(RuntimeError):
     """A download error whose message is safe to show to the user."""
-
-
-def _outtmpl_literal(text: str) -> str:
-    """Escape text so it survives as a literal yt-dlp output template."""
-    return text.replace("%", "%%")
-
-
-def _metadata_actions(extra: bool, tags: dict[str, str] | None) -> list[tuple[Any, str, str]]:
-    """Parse-metadata actions that surface extra yt-dlp fields as file tags.
-
-    Values written into ``meta_*`` info fields are picked up by yt-dlp's
-    FFmpegMetadata postprocessor and written into the container (ID3 in MP3,
-    MP4 atoms in video), after its own defaults so they are not overwritten.
-    """
-    from yt_dlp.postprocessor.metadataparser import MetadataParserPP
-
-    interpret = MetadataParserPP.Actions.INTERPRET
-    actions: list[tuple[Any, str, str]] = [
-        (interpret, _DOWNLOAD_COMMENT, "meta_comment"),
-    ]
-    if extra:
-        actions.extend(
-            (interpret, template, f"meta_{tag}")
-            for tag, template in _EXTRA_TAG_TEMPLATES.items()
-        )
-    for tag, value in (tags or {}).items():
-        if value:
-            actions.append((interpret, _outtmpl_literal(str(value)), f"meta_{tag}"))
-    return actions
+    def __init__(self, message: str, kind: str = DownloadErrorKind.UNKNOWN) -> None:
+        super().__init__(message)
+        self.kind = kind
 
 
 class _QuietLogger:
@@ -176,7 +252,132 @@ class _DownloadUI:
         self._close_bar(success=not self.failed)
 
 
-def _friendly_error(exc: Exception, logger: _QuietLogger) -> str:
+class _YTDLPOptionsBuilder:
+    """Build yt-dlp option dicts from config, separating option logic from Downloader."""
+
+    def __init__(self, config: dict[str, Any], logger: _QuietLogger, ui: _DownloadUI, folder: Path) -> None:
+        self.config = config
+        self.logger = logger
+        self.ui = ui
+        self.folder = folder
+        self.ffmpeg_ready = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
+
+    def build(self, audio: bool, noplaylist: bool, tags: dict[str, str] | None,
+              sponsorblock: list[str] | None = None) -> dict[str, Any]:
+        options = self._base_options(audio, noplaylist)
+        if self.ffmpeg_ready:
+            self._add_postprocessors(options, audio, tags, sponsorblock)
+        self._set_format(options, audio)
+        return options
+
+    def _base_options(self, audio: bool, noplaylist: bool) -> dict[str, Any]:
+        return {
+            "quiet": True,
+            "no_warnings": True,
+            "noprogress": True,
+            "logger": self.logger,
+            "outtmpl": str(self.folder / "%(title).150B.%(ext)s"),
+            "windowsfilenames": True,
+            "noplaylist": noplaylist,
+            "continuedl": True,
+            "overwrites": False,
+            "ignoreerrors": False,
+            "retries": 5,
+            "fragment_retries": 5,
+            "concurrent_fragment_downloads": 4,
+            "progress_hooks": [self.ui.hook],
+            "postprocessor_hooks": [self.ui.postprocessor_hook],
+        }
+
+    def _set_format(self, options: dict[str, Any], audio: bool) -> None:
+        if audio:
+            if self.ffmpeg_ready:
+                options["format"] = "bestaudio/best"
+            else:
+                options["format"] = "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio"
+        else:
+            if self.ffmpeg_ready:
+                options["format"] = "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
+                options["merge_output_format"] = "mp4"
+            else:
+                options["format"] = (
+                    "best[acodec!=none][vcodec!=none][ext=mp4]/best[acodec!=none][vcodec!=none]"
+                )
+
+    def _add_postprocessors(self, options: dict[str, Any], audio: bool,
+                            tags: dict[str, str] | None,
+                            sponsorblock: list[str] | None) -> None:
+        from yt_dlp.postprocessor.metadataparser import MetadataParserPP
+
+        embed_metadata = bool(self.config.get("embed_metadata", True))
+        embed_thumbnail = bool(self.config.get("embed_thumbnail", False))
+        extra_tags = self.config.get("extra_metadata")
+        extra_tags = True if extra_tags is None else bool(extra_tags)
+
+        postprocessors: list[dict[str, Any]] = []
+
+        if audio:
+            audio_format = str(self.config.get("audio_format") or "mp3")
+            quality = str(self.config.get("audio_quality") or "192")
+            postprocessors.append({
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": audio_format,
+                "preferredquality": quality,
+            })
+
+        if sponsorblock:
+            postprocessors.append({
+                "key": "SponsorBlock",
+                "categories": sponsorblock,
+            })
+
+        if embed_metadata or tags:
+            postprocessors.append({"key": "FFmpegMetadata", "add_metadata": True})
+            postprocessors.append({
+                "key": "MetadataParser",
+                "when": "pre_process",
+                "actions": _metadata_actions(extra_tags, tags),
+            })
+
+        if embed_thumbnail:
+            options["writethumbnail"] = True
+            postprocessors.append({"key": "EmbedThumbnail"})
+
+        if postprocessors:
+            options["postprocessors"] = postprocessors
+
+
+def _outtmpl_literal(text: str) -> str:
+    """Escape text so it survives as a literal yt-dlp output template."""
+    return text.replace("%", "%%")
+
+
+def _metadata_actions(extra: bool, tags: dict[str, str] | None) -> list[tuple[Any, str, str]]:
+    """Parse-metadata actions that surface extra yt-dlp fields as file tags.
+
+    Values written into ``meta_*`` info fields are picked up by yt-dlp's
+    FFmpegMetadata postprocessor and written into the container (ID3 in MP3,
+    MP4 atoms in video), after its own defaults so they are not overwritten.
+    """
+    from yt_dlp.postprocessor.metadataparser import MetadataParserPP
+
+    interpret = MetadataParserPP.Actions.INTERPRET
+    actions: list[tuple[Any, str, str]] = [
+        (interpret, _DOWNLOAD_COMMENT, "meta_comment"),
+    ]
+    if extra:
+        actions.extend(
+            (interpret, template, f"meta_{tag}")
+            for tag, template in _EXTRA_TAG_TEMPLATES.items()
+        )
+    for tag, value in (tags or {}).items():
+        if value:
+            actions.append((interpret, _outtmpl_literal(str(value)), f"meta_{tag}"))
+    return actions
+
+
+def _friendly_error(exc: Exception, logger: _QuietLogger) -> tuple[str, str]:
+    """Return (friendly_message, error_kind)."""
     message = str(exc).strip()
     message = re.sub(r"^ERROR:\s*", "", message, flags=re.IGNORECASE)
     if not message and logger.errors:
@@ -184,29 +385,30 @@ def _friendly_error(exc: Exception, logger: _QuietLogger) -> str:
         message = re.sub(r"^ERROR:\s*", "", message, flags=re.IGNORECASE)
     lowered = message.lower()
 
-    replacements = (
-        ("private video", "This video is private and cannot be downloaded."),
-        ("video unavailable", "This video is unavailable (deleted, region-locked or removed)."),
-        ("this video is not available", "This video is not available in your region."),
-        ("sign in", "This video requires sign-in or age verification."),
-        ("age-restricted", "This video requires sign-in or age verification."),
-        ("age restricted", "This video requires sign-in or age verification."),
-        ("confirm your age", "This video requires sign-in or age verification."),
-        ("premieres in", "This video has not premiered yet."),
-        ("upcoming", "This video has not premiered yet."),
-        ("unsupported url", "That URL is not supported."),
-        ("no video formats", "No downloadable formats were found for that URL."),
-        (
-            "requested format is not available",
-            "No downloadable format matched. If ffmpeg is missing, install it so "
-            "separate video and audio streams can be merged.",
-        ),
-    )
-    for needle, friendly in replacements:
+    for needle, kind, friendly in _ERROR_PATTERNS:
         if needle in lowered:
-            return friendly
+            return friendly, kind
 
-    return message.splitlines()[0][:300] if message else "The download failed."
+    # Network-ish heuristics
+    if any(w in lowered for w in ("timeout", "connection", "network", "dns", "resolve")):
+        return f"Network error: {message.splitlines()[0][:200]}", DownloadErrorKind.NETWORK
+
+    return message.splitlines()[0][:300] if message else "The download failed.", DownloadErrorKind.UNKNOWN
+
+
+# Async worker for parallel playlist downloads
+async def _download_one(url: str, options: dict[str, Any], semaphore: asyncio.Semaphore) -> tuple[str, Exception | None]:
+    """Download a single URL with semaphore limiting. Returns (url, exception_or_None)."""
+    import yt_dlp
+    async with semaphore:
+        try:
+            with yt_dlp.YoutubeDL(options) as ydl:
+                ydl.download([url])
+            return url, None
+        except yt_dlp.utils.DownloadError as exc:
+            return url, exc
+        except Exception as exc:
+            return url, exc
 
 
 class Downloader:
@@ -218,87 +420,6 @@ class Downloader:
         self.verbose = verbose
         self._logger = _QuietLogger(verbose)
 
-    def _options(
-        self,
-        folder: Path,
-        audio: bool,
-        noplaylist: bool,
-        ui: _DownloadUI,
-        tags: dict[str, str] | None = None,
-    ) -> dict[str, Any]:
-        logger = self._logger
-        options: dict[str, Any] = {
-            "quiet": True,
-            "no_warnings": True,
-            "noprogress": True,
-            "logger": logger,
-            "outtmpl": str(folder / "%(title).150B.%(ext)s"),
-            "windowsfilenames": True,
-            "noplaylist": noplaylist,
-            "continuedl": True,
-            "overwrites": False,
-            "ignoreerrors": False,
-            "retries": 5,
-            "fragment_retries": 5,
-            "concurrent_fragment_downloads": 4,
-            "progress_hooks": [ui.hook],
-            "postprocessor_hooks": [ui.postprocessor_hook],
-        }
-
-        embed_metadata = bool(self.config.get("embed_metadata", True))
-        embed_thumbnail = bool(self.config.get("embed_thumbnail", False))
-        ffmpeg_ready = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
-        postprocessors: list[dict[str, Any]] = []
-
-        if audio:
-            audio_format = str(self.config.get("audio_format") or "mp3")
-            quality = str(self.config.get("audio_quality") or "192")
-            if ffmpeg_ready:
-                options["format"] = "bestaudio/best"
-                postprocessors.append(
-                    {
-                        "key": "FFmpegExtractAudio",
-                        "preferredcodec": audio_format,
-                        "preferredquality": quality,
-                    }
-                )
-            else:
-                # No ffmpeg: keep the original audio stream instead of
-                # downloading and then failing during conversion.
-                options["format"] = "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio"
-        else:
-            if ffmpeg_ready:
-                options["format"] = (
-                    "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
-                )
-                options["merge_output_format"] = "mp4"
-            else:
-                # Only pre-merged streams can be saved without ffmpeg.
-                options["format"] = (
-                    "best[acodec!=none][vcodec!=none][ext=mp4]"
-                    "/best[acodec!=none][vcodec!=none]"
-                )
-
-        if ffmpeg_ready:
-            extra_tags = self.config.get("extra_metadata")
-            extra_tags = True if extra_tags is None else bool(extra_tags)
-            if embed_metadata or tags:
-                postprocessors.append({"key": "FFmpegMetadata", "add_metadata": True})
-                postprocessors.append(
-                    {
-                        "key": "MetadataParser",
-                        "when": "pre_process",
-                        "actions": _metadata_actions(extra_tags, tags),
-                    }
-                )
-            if embed_thumbnail:
-                options["writethumbnail"] = True
-                postprocessors.append({"key": "EmbedThumbnail"})
-
-        if postprocessors:
-            options["postprocessors"] = postprocessors
-        return options
-
     def download(
         self,
         url: str,
@@ -308,36 +429,113 @@ class Downloader:
         noplaylist: bool = False,
         limit: int | None = None,
         tags: dict[str, str] | None = None,
+        sponsorblock: list[str] | None = None,
+        parallel: int = 1,
     ) -> None:
         """Download ``url`` into ``folder``.
 
         ``tags`` optionally injects known metadata (such as the artist, album
         and track number resolved from Spotify or YouTube Music) into the file.
+        ``sponsorblock`` lists segment categories to remove (e.g. ["sponsor", "intro"]).
+        ``parallel`` > 1 enables concurrent playlist item downloads.
         """
         import yt_dlp
 
         folder.mkdir(parents=True, exist_ok=True)
         self._logger.errors.clear()
         ui = _DownloadUI(self.console)
-        options = self._options(folder, audio, noplaylist, ui, tags=tags)
+
+        builder = _YTDLPOptionsBuilder(self.config, self._logger, ui, folder)
+        options = builder.build(audio, noplaylist, tags, sponsorblock)
+
         if noplaylist:
-            # ``noplaylist`` alone does not stop yt-dlp from downloading a
-            # playlist URL; restrict it to the first entry as well.
             options["playlist_items"] = "1"
         elif limit:
             options["playlist_items"] = f"1:{limit}"
 
+        # Resume support: load progress, skip completed
+        progress = DownloadProgress.load(folder, url)
+        if progress:
+            self.console.info(f"Resuming: {len(progress.completed)}/{progress.total} already downloaded")
+
         try:
-            with yt_dlp.YoutubeDL(options) as ydl:
-                ydl.download([url])
-        except yt_dlp.utils.DownloadError as exc:
-            ui.abort()
-            raise DownloadFailed(_friendly_error(exc, self._logger)) from exc
+            if parallel > 1 and not noplaylist:
+                # Need to extract playlist entries first
+                with yt_dlp.YoutubeDL({**options, "extract_flat": "in_playlist"}) as ydl:
+                    info = ydl.extract_info(url, download=False)
+                entries = info.get("entries") or []
+                if limit:
+                    entries = entries[:limit]
+
+                completed = set(progress.completed) if progress else set()
+                todo = [e["url"] for e in entries if e.get("url") and e["url"] not in completed]
+                if not todo:
+                    self.console.success("Nothing left to download.")
+                    return
+
+                self.console.title(f"Downloading {len(todo)} items (parallel={parallel})")
+
+                semaphore = asyncio.Semaphore(parallel)
+                async def run_all():
+                    return await asyncio.gather(*[_download_one(u, options, semaphore) for u in todo])
+
+                results = asyncio.run(run_all())
+
+                ok = failed = 0
+                failures: list[str] = []
+                for u, exc in results:
+                    if exc is None:
+                        ok += 1
+                    else:
+                        failed += 1
+                        friendly, kind = _friendly_error(exc, self._logger)
+                        self.console.error(f"{u}: {friendly}")
+                        failures.append(u)
+
+                if progress:
+                    progress.completed.extend([u for u, e in results if e is None])
+                    progress.failed.extend(failures)
+                    progress.save(folder)
+                    if not failures:
+                        progress.clear(folder)
+
+                self._summary(ok, failures)
+            else:
+                # Single-item or sequential playlist
+                try:
+                    with yt_dlp.YoutubeDL(options) as ydl:
+                        ydl.download([url])
+                except yt_dlp.utils.DownloadError as exc:
+                    ui.abort()
+                    friendly, kind = _friendly_error(exc, self._logger)
+                    raise DownloadFailed(friendly, kind) from exc
+
+                if progress:
+                    progress.clear(folder)
+
         except KeyboardInterrupt:
             ui.abort()
+            if progress:
+                progress.save(folder)
             raise
         except Exception as exc:
             ui.abort()
-            raise DownloadFailed(f"Unexpected download error: {exc}") from exc
+            if not isinstance(exc, DownloadFailed):
+                raise DownloadFailed(f"Unexpected download error: {exc}") from exc
+            raise
         finally:
             ui.close()
+
+    def _summary(self, ok: int, failures: list[str]) -> None:
+        if failures:
+            self.console.warn(f"{len(failures)} track(s) failed:")
+            for name in failures[:10]:
+                self.console.detail(name)
+            if len(failures) > 10:
+                self.console.detail(f"... and {len(failures) - 10} more")
+
+        if ok:
+            suffix = f", {len(failures)} failed" if failures else ""
+            self.console.success(f"Done: {ok} track(s) downloaded{suffix}.")
+        else:
+            self.console.error("Nothing was downloaded.")

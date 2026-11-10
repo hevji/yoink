@@ -15,6 +15,7 @@ class Track:
     video_id: str | None = None
     album: str | None = None
     source: str = ""
+    isrc: str | None = None  # International Standard Recording Code
 
     @property
     def display(self) -> str:

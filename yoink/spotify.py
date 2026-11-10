@@ -43,12 +43,16 @@ def _album_name(track) -> str | None:
 
 def _to_track(track) -> Track:
     duration_ms = getattr(track, "duration_ms", None) or 0
+    isrc = getattr(track, "isrc", None) or (
+        track.get("isrc") if isinstance(track, dict) else None
+    )
     return Track(
         title=getattr(track, "name", None) or "Unknown track",
         artist=_artist_names(getattr(track, "artists", ())),
         duration=duration_ms // 1000 if duration_ms else None,
         album=_album_name(track),
         source="spotify",
+        isrc=isrc,
     )
 
 
