@@ -41,7 +41,7 @@ class OptionsMetadataTests(unittest.TestCase):
         )
         self.assertEqual(
             comment_action[1],
-            f"Downloaded with Yoink - {REPO_URL}",
+            "Yoink: github.com/hevji/yoink",
         )
         self.assertIn(
             {"key": "FFmpegMetadata", "add_metadata": True},

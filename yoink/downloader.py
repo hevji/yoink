@@ -12,7 +12,8 @@ from .console import Console
 REPO_URL = "https://github.com/hevji/yoink"
 
 # Comment tag stamped onto every download that gets tags written.
-_DOWNLOAD_COMMENT = f"Downloaded with Yoink - {REPO_URL}"
+# ID3v1 (read by Windows Explorer) limits comments to 28 chars.
+_DOWNLOAD_COMMENT = "Yoink: github.com/hevji/yoink"
 
 # Extra yt-dlp info fields that yt-dlp itself does not write into the file.
 # Each entry is a tag name mapped to the yt-dlp template producing its value;
