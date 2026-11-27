@@ -21,10 +21,10 @@ _YELLOW = "\x1b[33m"
 _CYAN = "\x1b[36m"
 
 
-def _enable_windows_ansi() -> bool:
-    """Turn on virtual-terminal processing so ANSI colours work on Windows."""
+def _enable_ansi(stream) -> bool:
+    """Turn on ANSI colours when the terminal supports them."""
     if os.name != "nt":
-        return True
+        return stream.isatty()
     try:
         import ctypes
 
@@ -83,7 +83,7 @@ class Console:
     """Small wrapper around stdout/stderr used by the whole application."""
 
     def __init__(self) -> None:
-        self.color = _enable_windows_ansi() and "NO_COLOR" not in os.environ
+        self.color = _enable_ansi(sys.stdout) and "NO_COLOR" not in os.environ
         self.unicode = _supports_unicode(sys.stdout)
 
     # -- low level ---------------------------------------------------------

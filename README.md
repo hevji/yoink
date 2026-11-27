@@ -6,42 +6,82 @@ A small command-line downloader for **YouTube**, **YouTube Music** and **Spotify
 - YouTube Music albums and playlists are resolved through `ytmusicapi`.
 - Regular YouTube links keep working as before.
 - Clean progress bars, no yt-dlp log spam, no ASCII banner.
+- Runs on Windows, Linux and macOS.
+
+## Requirements
+
+- Python 3.10 or newer.
+- `ffmpeg` and `ffprobe` for MP3 conversion and MP4 merging.
+  Without them, Yoink keeps the original audio format and only downloads
+  pre-merged video streams.
+- An internet connection for downloads and metadata lookups.
+
+ffmpeg:
+
+- Windows: <https://ffmpeg.org/download.html>
+- macOS: `brew install ffmpeg`
+- Debian/Ubuntu: `sudo apt install ffmpeg`
+- Fedora: `sudo dnf install ffmpeg`
 
 ## Install
 
-```powershell
-python -m pip install -r requirements.txt
+### Windows
+
+Run `install.bat` from the project folder:
+
+```bat
+install.bat
 ```
 
-ffmpeg is required for MP3 conversion and MP4 merging:
-<https://ffmpeg.org/download.html>
+The installer downloads the runtime files from the repository, creates a private
+virtual environment in `%LOCALAPPDATA%\Yoink`, installs the Python dependencies,
+and creates `%LOCALAPPDATA%\Yoink\yoink.bat`. It also adds that folder to your
+user `PATH`, so `yoink` works from a new terminal.
 
-If ffmpeg/ffprobe are not installed, Yoink keeps the original audio format
-instead of failing, and only downloads pre-merged video streams.
+### Linux and macOS
+
+Run `install.sh`:
+
+```sh
+chmod +x install.sh
+./install.sh
+```
+
+The installer downloads the runtime files, creates a virtual environment in
+`${XDG_DATA_HOME:-$HOME/.local/share}/yoink`, installs the dependencies, and
+writes the `yoink` launcher to `~/.local/bin`.
+
+### Manual install
+
+```sh
+python3 -m pip install -r requirements.txt
+python3 yoink.py <url>
+```
+
+You can also install Yoink as a normal Python command:
+
+```sh
+python3 -m pip install .
+```
+
+Or with [pipx](https://pipx.pypa.io/):
+
+```sh
+pipx install .
+```
 
 ## Usage
 
-```powershell
+```sh
 yoink <url> [options]
 ```
 
-`yoink.exe` is a small native C++ launcher. It finds `python.exe` on your PATH,
-runs `yoink.py` from the same folder, forwards all arguments, and returns the
-Python process's exit code. It always uses the live Python code, so editing the
-project does not require rebuilding the executable.
-
-You can also run it directly:
-
-```powershell
-python yoink.py <url> [options]
-```
-
-If Python is not on PATH, set `YOINK_PYTHON` to the full path of `python.exe`.
-Set `YOINK_SCRIPT` to use a `yoink.py` stored somewhere else.
+If you installed manually, use `python3 yoink.py <url> [options]` or
+`python3 -m yoink <url> [options]` instead.
 
 ### Examples
 
-```powershell
+```sh
 # Video from YouTube
 yoink https://youtu.be/dQw4w9WgXcQ
 
@@ -72,19 +112,44 @@ yoink https://youtube.com/playlist?list=PL... --audio --yes
 | `--no-playlist` | Download only the first item of a playlist |
 | `-y`, `--yes` | Skip the playlist confirmation prompt |
 | `--quality KBPS` | Audio bitrate: 128, 192, 256 or 320 |
+| `--sponsorblock CATS` | SponsorBlock categories to remove |
+| `--parallel N` | Concurrent playlist downloads (max 4) |
 | `--verbose` | Show the yt-dlp output that is normally hidden |
+| `--no-update-check` | Skip the automatic update check |
 | `--reset` | Forget the saved default download folder |
 | `--version` | Print the version |
 
-Exit codes: `0` success, `1` download/setup failure (or partial failure), `2` invalid URL, `130` cancelled.
+Exit codes: `0` success, `1` download/setup failure (or partial failure), `2`
+invalid URL, `130` cancelled.
+
+## Updating
+
+Yoink checks `version.txt` in the repository through the GitHub API at most once
+per day. When a newer version is available it shows a `Y/n` prompt:
+
+```text
+  Update available
+  • Installed: 2.0.0    Latest: 2.1.0
+  Update to 2.1.0? [Y/n]
+```
+
+If you accept, the updated scripts are downloaded, validated, and installed
+in place. If you decline, the current version keeps running normally.
+
+The check is skipped when stdin or stdout is not a terminal, when
+`YOINK_NO_UPDATE_CHECK` is set, or when `--no-update-check` is passed. Updates
+are staged in a temporary directory and the Python files are syntax-checked
+before anything is replaced, so a failed download cannot leave a half-written
+installation.
 
 ## Configuration
 
-Settings live in `config.json` next to the project (or wherever `YOINK_CONFIG` points):
+Settings live in `config.json` next to the project (or wherever `YOINK_CONFIG`
+points):
 
 ```json
 {
-  "default_folder": "C:\\Users\\you\\Music",
+  "default_folder": "~/Music",
   "audio_format": "mp3",
   "audio_quality": "192",
   "embed_metadata": true,
@@ -99,7 +164,7 @@ Only `default_folder` is needed; the rest fall back to the defaults above.
 ## Metadata in downloaded files
 
 With ffmpeg installed, `embed_metadata` (on by default) writes yt-dlp's metadata
-into every file, where it shows up in the file's **Properties → Details** pane:
+into every file, where music players and file managers can read it:
 
 - Title, artist/creator, album, album artist, track number, date, genre
 - Full video description and source URL
@@ -116,36 +181,64 @@ music players. Cover art can be embedded with `"embed_thumbnail": true`.
 ## Project layout
 
 ```
-yoink.py            Entry point used by the launcher and `python yoink.py`
-yoink.exe           Native C++ launcher (built from launcher/yoink.cpp)
-launcher/yoink.cpp  Finds Python, forwards args, returns the exit code
-build.ps1           Compiles yoink.exe
+yoink.py              Entry point used by the launcher and `python yoink.py`
+version.txt           Current version, read by the updater
+manifest.txt          Runtime files downloaded by the installers and updater
+requirements.txt      Python dependencies
+install.bat           Windows installer
+install.sh            Linux/macOS installer
+build.ps1             Builds the Windows launcher (bin/yoink.exe)
+build.sh              Builds the Linux/macOS launcher (bin/yoink)
+src/launcher/yoink.cpp  Native launcher source
+src/tests/            Unit tests
 yoink/
-  cli.py            Argument parsing and application flow
-  downloader.py     yt-dlp wrapper: quiet logs + progress bar
-  spotify.py        Spotify metadata via spotifyscraper
-  ytmusic.py        YouTube Music metadata/search via ytmusicapi
-  console.py        Colours, prompts, spinner, progress bar
-  urls.py           URL validation and classification
-  config.py         config.json handling
-  deps.py           Dependency checks and auto-install
-  models.py         Shared Track model
-tests/              Unit tests (python -m unittest discover -s tests)
+  cli.py              Argument parsing and application flow
+  updater.py          Version check, download validation and safe replacement
+  downloader.py       yt-dlp wrapper: quiet logs + progress bar
+  spotify.py          Spotify metadata via spotifyscraper
+  ytmusic.py          YouTube Music metadata/search via ytmusicapi
+  console.py          Colours, prompts, spinner, progress bar
+  urls.py             URL validation and classification
+  config.py           config.json handling
+  deps.py             Dependency checks and auto-install
+  models.py           Shared Track model
 ```
 
-## Rebuilding the launcher
+Compiled launchers and `yoink.exe` are not tracked in Git.
 
-`yoink.exe` is compiled from `launcher/yoink.cpp`. It is only about 270 KB and
-does not bundle Python or any packages.
+## Development
+
+Run the tests from the project root:
+
+```sh
+python -m unittest discover -s src/tests
+```
+
+Build the native launcher:
 
 ```powershell
+# Windows
 .\build.ps1
 ```
 
-The build script finds `g++` or `clang++` on PATH, or a WinGet WinLibs install.
-To build with a specific compiler, set `YOINK_CXX` to its full path. Install a
-compiler with:
-
-```powershell
-winget install BrechtSanders.WinLibs.POSIX.UCRT
+```sh
+# Linux / macOS
+./build.sh
 ```
+
+The Windows build uses `g++`, `clang++`, or a WinGet WinLibs install. The POSIX
+build uses `c++`, `g++`, or `clang++`. Set `YOINK_CXX` to choose a compiler.
+
+## Latest release: 2.1.0
+
+- Added Linux and macOS support, including a portable native launcher.
+- Added `install.bat` and `install.sh`, which download the runtime files,
+  create a private virtual environment, install dependencies, and set up a
+  per-user `yoink` command.
+- Added a built-in updater that checks `version.txt` through the GitHub API,
+  prompts with `Y/n`, validates every downloaded file, and rolls back failed
+  replacements.
+- Moved the launcher and tests into `src/` and updated build and test paths.
+- Removed the tracked `yoink.exe`; compiled launchers are now generated locally.
+- Improved cross-platform behaviour: POSIX-safe filenames, ANSI colour detection,
+  macOS `Movies` folder, and platform-specific ffmpeg hints.

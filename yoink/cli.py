@@ -18,11 +18,14 @@ from .console import console
 from .deps import check_ffmpeg, ensure_spotify, ensure_yt_dlp, ensure_ytmusic
 from .downloader import Downloader, DownloadFailed
 from .models import Track
+from .updater import maybe_check_for_update
 from .urls import Source, UrlInfo, classify, looks_like_url
+
+_VIDEO_FOLDER = "Movies" if sys.platform == "darwin" else "Videos"
 
 COMMON_FOLDERS = {
     "1": Path.home() / "Downloads",
-    "2": Path.home() / "Videos",
+    "2": Path.home() / _VIDEO_FOLDER,
     "3": Path.home() / "Music",
     "4": APP_DIR / "Downloads",
 }
@@ -110,6 +113,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--verbose",
         action="store_true",
         help="show yt-dlp output (useful for debugging)",
+    )
+    parser.add_argument(
+        "--no-update-check",
+        action="store_true",
+        help="skip the automatic check for a newer version",
     )
     parser.add_argument(
         "--reset",
@@ -431,12 +439,16 @@ def _run(argv: list[str] | None) -> int:
 
     info = classify(args.url)
 
-    if not ensure_yt_dlp():
-        return 1
-
     config = load_config()
     if args.quality:
         config["audio_quality"] = args.quality
+
+    if not args.no_update_check:
+        maybe_check_for_update(console, config)
+
+    if not ensure_yt_dlp():
+        return 1
+
     check_ffmpeg()
 
     folder = _resolve_folder(args.folder, config)

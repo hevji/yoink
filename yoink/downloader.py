@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import shutil
 from contextlib import suppress
@@ -277,7 +278,7 @@ class _YTDLPOptionsBuilder:
             "noprogress": True,
             "logger": self.logger,
             "outtmpl": str(self.folder / "%(title).150B.%(ext)s"),
-            "windowsfilenames": True,
+            "windowsfilenames": os.name == "nt",
             "noplaylist": noplaylist,
             "continuedl": True,
             "overwrites": False,

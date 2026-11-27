@@ -55,7 +55,9 @@ def ensure(module: str, package: str | None = None) -> bool:
     detail = (result.stderr or result.stdout or "").strip().splitlines()
     if detail:
         console.detail(detail[-1])
-    console.detail(f"Try manually: pip install {package}")
+    console.detail(f"Try manually: {sys.executable} -m pip install {package}")
+    if os.name != "nt":
+        console.detail("If pip refuses, use a virtual environment or pipx.")
     return False
 
 
@@ -71,6 +73,14 @@ def ensure_ytmusic() -> bool:
     return ensure("ytmusicapi", "ytmusicapi")
 
 
+def _ffmpeg_install_hint() -> str:
+    if sys.platform == "darwin":
+        return "Install it with: brew install ffmpeg"
+    if os.name == "nt":
+        return "Install it from https://ffmpeg.org/download.html"
+    return "Install it with your package manager (for example: sudo apt install ffmpeg)"
+
+
 def check_ffmpeg() -> bool:
     """Warn once if ffmpeg/ffprobe are missing; needed for audio conversion and merging."""
     global _FFMPEG_WARNED
@@ -81,5 +91,5 @@ def check_ffmpeg() -> bool:
         console.warn("ffmpeg/ffprobe were not found on PATH.")
         console.detail("Audio will be saved in its original format (no MP3 conversion).")
         console.detail("Video will use a pre-merged MP4 when one is available.")
-        console.detail("Install ffmpeg from https://ffmpeg.org/download.html")
+        console.detail(_ffmpeg_install_hint())
     return False

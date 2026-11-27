@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "yoink"
-version = "2.0.0"
+version = "2.1.0"
 description = "Download video and audio from YouTube, YouTube Music and Spotify"
 readme = "README.md"
 requires-python = ">=3.10"

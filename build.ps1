@@ -1,10 +1,10 @@
-# Build the small native yoink.exe launcher (runs yoink.py with Python).
+# Build the small native yoink launcher (runs yoink.py with Python).
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$source = Join-Path $root "launcher\yoink.cpp"
-$output = Join-Path $root "yoink.exe"
-$temporary = Join-Path $root "yoink.exe.new"
+$source = Join-Path $root "src\launcher\yoink.cpp"
+$output = Join-Path $root "bin\yoink.exe"
+$temporary = Join-Path $root "bin\yoink.exe.new"
 
 function Find-Compiler {
     if ($env:YOINK_CXX) {
@@ -38,6 +38,8 @@ function Find-Compiler {
 
 $compiler = Find-Compiler
 Write-Host "Using compiler: $compiler"
+
+New-Item -ItemType Directory -Path (Join-Path $root "bin") -Force | Out-Null
 
 & $compiler -std=c++17 -O2 -s -static $source -o $temporary -lshell32
 if ($LASTEXITCODE -ne 0) {

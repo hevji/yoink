@@ -1,0 +1,15 @@
+yoink.py
+version.txt
+requirements.txt
+yoink/__init__.py
+yoink/__main__.py
+yoink/cli.py
+yoink/config.py
+yoink/console.py
+yoink/deps.py
+yoink/downloader.py
+yoink/models.py
+yoink/spotify.py
+yoink/updater.py
+yoink/urls.py
+yoink/ytmusic.py

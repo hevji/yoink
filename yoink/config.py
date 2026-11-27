@@ -1,6 +1,6 @@
 """Configuration loading and saving.
 
-The config lives next to the project (``C:\\Yoink\\config.json`` by default) so
+The config lives next to the project (``config.json`` in the project root) so
 existing installs keep working. Set ``YOINK_CONFIG`` to use a different file.
 """
 
@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 if getattr(sys, "frozen", False):
-    # In a PyInstaller build, keep config.json next to yoink.exe.
+    # In a PyInstaller build, keep config.json next to the executable.
     APP_DIR = Path(sys.executable).resolve().parent
 else:
     APP_DIR = Path(__file__).resolve().parent.parent
@@ -27,6 +27,8 @@ DEFAULTS: dict[str, Any] = {
     "embed_metadata": True,
     "extra_metadata": True,
     "embed_thumbnail": False,
+    "last_update_check": None,
+    "skipped_update_version": None,
 }
 
 
