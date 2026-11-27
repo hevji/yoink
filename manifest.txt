@@ -12,4 +12,5 @@ yoink/models.py
 yoink/spotify.py
 yoink/updater.py
 yoink/urls.py
+yoink/vpn.py
 yoink/ytmusic.py

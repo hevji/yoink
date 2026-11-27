@@ -11,6 +11,12 @@ from unittest import mock
 from yoink import __version__, updater
 
 
+def _newer_version() -> str:
+    parts = [int(part) for part in __version__.split(".")]
+    parts[-1] += 1
+    return ".".join(str(part) for part in parts)
+
+
 def _api_payload(version: str) -> bytes:
     return json.dumps(
         {
@@ -160,7 +166,7 @@ class MaybeCheckTests(unittest.TestCase):
     def test_installs_newer_version_when_confirmed(self):
         self.console.confirm.return_value = True
         with mock.patch.object(
-            updater, "fetch_remote_version", return_value="2.2.0"
+            updater, "fetch_remote_version", return_value=_newer_version()
         ), mock.patch.object(
             updater, "install_update", return_value=True
         ) as install, mock.patch.object(
@@ -174,7 +180,7 @@ class MaybeCheckTests(unittest.TestCase):
     def test_declining_keeps_running_current_version(self):
         self.console.confirm.return_value = False
         with mock.patch.object(
-            updater, "fetch_remote_version", return_value="2.2.0"
+            updater, "fetch_remote_version", return_value=_newer_version()
         ), mock.patch.object(
             updater, "install_update", return_value=True
         ) as install, mock.patch.object(
@@ -183,7 +189,9 @@ class MaybeCheckTests(unittest.TestCase):
             updater.maybe_check_for_update(self.console, self.config)
 
         install.assert_not_called()
-        self.assertEqual(self.config["skipped_update_version"], "2.2.0")
+        self.assertEqual(
+            self.config["skipped_update_version"], _newer_version()
+        )
 
     def test_network_error_is_silent(self):
         with mock.patch.object(

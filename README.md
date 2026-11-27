@@ -5,6 +5,8 @@ A small command-line downloader for **YouTube**, **YouTube Music** and **Spotify
 - Spotify links are read with [`spotifyscraper`](https://pypi.org/project/spotifyscraper/), matched on YouTube Music with [`ytmusicapi`](https://pypi.org/project/ytmusicapi/), then downloaded as audio with `yt-dlp`.
 - YouTube Music albums and playlists are resolved through `ytmusicapi`.
 - Regular YouTube links keep working as before.
+- Warns when a VPN or Cloudflare WARP is active, since YouTube Music often
+  blocks or throttles VPN traffic.
 - Clean progress bars, no yt-dlp log spam, no ASCII banner.
 - Runs on Windows, Linux and macOS.
 
@@ -199,6 +201,7 @@ yoink/
   ytmusic.py          YouTube Music metadata/search via ytmusicapi
   console.py          Colours, prompts, spinner, progress bar
   urls.py             URL validation and classification
+  vpn.py              VPN / Cloudflare WARP detection
   config.py           config.json handling
   deps.py             Dependency checks and auto-install
   models.py           Shared Track model
@@ -229,7 +232,12 @@ Build the native launcher:
 The Windows build uses `g++`, `clang++`, or a WinGet WinLibs install. The POSIX
 build uses `c++`, `g++`, or `clang++`. Set `YOINK_CXX` to choose a compiler.
 
-## Latest release: 2.1.0
+## Latest release: 2.2.0
+
+- Warns when a VPN or Cloudflare WARP is active, since YouTube Music often
+  blocks or throttles VPN traffic.
+
+### 2.1.0
 
 - Added Linux and macOS support, including a portable native launcher.
 - Added `install.bat` and `install.sh`, which download the runtime files,

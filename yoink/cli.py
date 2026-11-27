@@ -20,6 +20,7 @@ from .downloader import Downloader, DownloadFailed
 from .models import Track
 from .updater import maybe_check_for_update
 from .urls import Source, UrlInfo, classify, looks_like_url
+from .vpn import detect_vpn
 
 _VIDEO_FOLDER = "Movies" if sys.platform == "darwin" else "Videos"
 
@@ -201,6 +202,15 @@ def _confirm_collection(tracks: list[Track], args: argparse.Namespace) -> bool:
     if len(tracks) <= 1 or args.yes:
         return True
     return console.confirm(f"Download all {len(tracks)} tracks?", default=True)
+
+
+def _warn_about_vpn() -> None:
+    label = detect_vpn()
+    if not label:
+        return
+    console.warn(f"{label} appears to be active.")
+    console.detail("YouTube Music can block or throttle VPN traffic.")
+    console.detail("If matching or downloads fail, try again with it switched off.")
 
 
 def _summary(ok: int, failures: list[str]) -> int:
@@ -450,6 +460,9 @@ def _run(argv: list[str] | None) -> int:
         return 1
 
     check_ffmpeg()
+
+    if info.source in {Source.SPOTIFY, Source.YOUTUBE_MUSIC}:
+        _warn_about_vpn()
 
     folder = _resolve_folder(args.folder, config)
     downloader = Downloader(console, config, verbose=args.verbose)
