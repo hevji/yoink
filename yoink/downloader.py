@@ -181,6 +181,23 @@ class _DownloadUI:
         self.title: str | None = None
         self.filename: str | None = None
         self.failed = False
+        self.files: set[Path] = set()
+
+    def _record(self, info: dict[str, Any], filename: str | None) -> None:
+        for candidate in (info.get("filepath"), info.get("_filename"), filename):
+            if isinstance(candidate, str) and candidate:
+                self.files.add(Path(candidate))
+
+    def downloaded_files(self) -> list[Path]:
+        """Return the files yt-dlp produced and that still exist."""
+        found: set[Path] = set()
+        for path in self.files:
+            try:
+                if path.is_file():
+                    found.add(path.resolve())
+            except OSError:
+                continue
+        return sorted(found)
 
     def _close_bar(self, *, success: bool = True) -> None:
         if self.bar is None:
@@ -195,6 +212,7 @@ class _DownloadUI:
         self.failed = False
         self.title = info.get("title") or "media"
         self.filename = filename
+        self._record(info, filename)
 
         index = info.get("playlist_index")
         total = info.get("n_entries")
@@ -218,6 +236,7 @@ class _DownloadUI:
                 note="",
             )
         elif status == "finished":
+            self._record(info, filename)
             if self.bar is not None:
                 self.bar.update(
                     downloaded=self.bar.downloaded,
@@ -234,13 +253,16 @@ class _DownloadUI:
                 self.bar = None
 
     def postprocessor_hook(self, data: dict[str, Any]) -> None:
+        status = data.get("status")
+        if status == "finished":
+            self._record(data.get("info_dict") or {}, data.get("filename"))
         if self.bar is None:
             return
         name = data.get("postprocessor") or ""
         label = _POSTPROCESSOR_LABELS.get(name, "Processing")
-        if data.get("status") == "started":
+        if status == "started":
             self.bar.update(note=label + "...", force=True)
-        elif data.get("status") == "finished":
+        elif status == "finished":
             self.bar.update(note="", force=True)
 
     def abort(self) -> None:
@@ -432,8 +454,8 @@ class Downloader:
         tags: dict[str, str] | None = None,
         sponsorblock: list[str] | None = None,
         parallel: int = 1,
-    ) -> None:
-        """Download ``url`` into ``folder``.
+    ) -> list[Path]:
+        """Download ``url`` into ``folder`` and return the files produced.
 
         ``tags`` optionally injects known metadata (such as the artist, album
         and track number resolved from Spotify or YouTube Music) into the file.
@@ -442,7 +464,10 @@ class Downloader:
         """
         import yt_dlp
 
-        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise DownloadFailed(f"Cannot write to {folder}: {exc}") from exc
         self._logger.errors.clear()
         ui = _DownloadUI(self.console)
 
@@ -472,7 +497,7 @@ class Downloader:
                 todo = [e["url"] for e in entries if e.get("url") and e["url"] not in completed]
                 if not todo:
                     self.console.success("Nothing left to download.")
-                    return
+                    return ui.downloaded_files()
 
                 self.console.title(f"Downloading {len(todo)} items (parallel={parallel})")
 
@@ -501,6 +526,7 @@ class Downloader:
                         progress.clear(folder)
 
                 self._summary(ok, failures)
+                return ui.downloaded_files()
             else:
                 # Single-item or sequential playlist
                 try:
@@ -513,6 +539,7 @@ class Downloader:
 
                 if progress:
                     progress.clear(folder)
+                return ui.downloaded_files()
 
         except KeyboardInterrupt:
             ui.abort()

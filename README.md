@@ -8,7 +8,7 @@ A small command-line downloader for **YouTube**, **YouTube Music** and **Spotify
 - Warns when a VPN or Cloudflare WARP is active, since YouTube Music often
   blocks or throttles VPN traffic.
 - Clean progress bars, no yt-dlp log spam, no ASCII banner.
-- Runs on Windows, Linux and macOS.
+- Runs on Windows, Linux, macOS and Android (Termux).
 
 ## Requirements
 
@@ -24,6 +24,7 @@ ffmpeg:
 - macOS: `brew install ffmpeg`
 - Debian/Ubuntu: `sudo apt install ffmpeg`
 - Fedora: `sudo dnf install ffmpeg`
+- Android/Termux: `pkg install ffmpeg`
 
 ## Install
 
@@ -52,6 +53,40 @@ chmod +x install.sh
 The installer downloads the runtime files, creates a virtual environment in
 `${XDG_DATA_HOME:-$HOME/.local/share}/yoink`, installs the dependencies, and
 writes the `yoink` launcher to `~/.local/bin`.
+
+### Android (Termux)
+
+Install the prerequisites and grant storage access once:
+
+```sh
+pkg update
+pkg install python ffmpeg termux-tools
+termux-setup-storage
+```
+
+Then run the same installer as on Linux:
+
+```sh
+chmod +x install.sh
+./install.sh
+```
+
+On Termux, Yoink uses Android's shared storage so downloads show up in the
+Music app, gallery and file managers:
+
+- Audio downloads default to `~/storage/shared/Music` (`/storage/emulated/0/Music`).
+- Video downloads default to `~/storage/shared/Movies`.
+- The folder menu also offers `~/storage/shared/Download` and a private Yoink
+  folder under `~/.local/share/yoink/Downloads`.
+
+After downloading, Yoink asks Android's media scanner to index new files so they
+appear in the Music app right away.
+
+If `termux-setup-storage` was not run or storage permission was refused, Yoink
+falls back to Termux's private storage and offers to open a local browser link
+(`--browser` forces it). The browser downloads the files itself, so they land
+in Android's Downloads folder where other apps can see them. You can also run
+`termux-setup-storage` and choose the shared Music folder next time.
 
 ### Manual install
 
@@ -101,6 +136,9 @@ yoink https://music.youtube.com/playlist?list=OLAK5uy_...
 
 # A whole YouTube playlist, no confirmation prompt
 yoink https://youtube.com/playlist?list=PL... --audio --yes
+
+# Android/Termux: force a local browser download link
+yoink https://youtu.be/dQw4w9WgXcQ --audio --browser
 ```
 
 ### Options
@@ -118,6 +156,7 @@ yoink https://youtube.com/playlist?list=PL... --audio --yes
 | `--parallel N` | Concurrent playlist downloads (max 4) |
 | `--verbose` | Show the yt-dlp output that is normally hidden |
 | `--no-update-check` | Skip the automatic update check |
+| `--browser` | Serve downloads over a local link and open the browser (Android/Termux fallback) |
 | `--reset` | Forget the saved default download folder |
 | `--version` | Print the version |
 
@@ -162,6 +201,8 @@ points):
 
 Only `default_folder` is needed; the rest fall back to the defaults above.
 `embed_thumbnail: true` downloads cover art and embeds it in audio files.
+On Termux, point `default_folder` at shared storage (for example
+`~/storage/shared/Music`) so Android apps can see the downloads.
 
 ## Metadata in downloaded files
 
@@ -202,6 +243,7 @@ yoink/
   console.py          Colours, prompts, spinner, progress bar
   urls.py             URL validation and classification
   vpn.py              VPN / Cloudflare WARP detection
+  android.py          Android/Termux storage, media scan and browser link
   config.py           config.json handling
   deps.py             Dependency checks and auto-install
   models.py           Shared Track model
@@ -232,7 +274,17 @@ Build the native launcher:
 The Windows build uses `g++`, `clang++`, or a WinGet WinLibs install. The POSIX
 build uses `c++`, `g++`, or `clang++`. Set `YOINK_CXX` to choose a compiler.
 
-## Latest release: 2.2.0
+## Latest release: 2.3.0
+
+- Added Android/Termux support: defaults to the shared Music and Movies
+  folders, scans new files into Android's media library, and detects missing
+  storage permission.
+- Added `--browser`: serves downloads over a short-lived local link and opens
+  the browser, so files can be saved into Android's Downloads folder when
+  Termux cannot write to shared storage.
+- Added Termux install hints (`pkg install ffmpeg`, `termux-setup-storage`).
+
+### 2.2.0
 
 - Warns when a VPN or Cloudflare WARP is active, since YouTube Music often
   blocks or throttles VPN traffic.

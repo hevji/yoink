@@ -18,6 +18,12 @@ INSTALL_DIR="${YOINK_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/yoink}"
 BIN_DIR="${YOINK_BIN:-$HOME/.local/bin}"
 PYTHON="${YOINK_PYTHON:-python3}"
 
+TERMUX=0
+case "${PREFIX:-}" in
+    *com.termux*) TERMUX=1 ;;
+esac
+[ -n "${TERMUX_VERSION:-}" ] && TERMUX=1
+
 fail() {
     echo "yoink: $*" >&2
     exit 1
@@ -95,8 +101,13 @@ mkdir -p "$INSTALL_DIR"
 
 if [ ! -x "$INSTALL_DIR/.venv/bin/python" ]; then
     echo "Creating virtual environment..."
-    "$PYTHON" -m venv "$INSTALL_DIR/.venv" ||
-        fail "Could not create a virtual environment. On Debian/Ubuntu install python3-venv."
+    if [ "$TERMUX" -eq 1 ]; then
+        "$PYTHON" -m venv "$INSTALL_DIR/.venv" ||
+            fail "Could not create a virtual environment. Try: pkg install python"
+    else
+        "$PYTHON" -m venv "$INSTALL_DIR/.venv" ||
+            fail "Could not create a virtual environment. On Debian/Ubuntu install python3-venv."
+    fi
 fi
 VENV_PYTHON="$INSTALL_DIR/.venv/bin/python"
 
@@ -140,3 +151,16 @@ case ":${PATH:-}:" in
         echo "  export PATH=\"$BIN_DIR:\$PATH\""
         ;;
 esac
+
+if [ "$TERMUX" -eq 1 ]; then
+    echo
+    echo "Android/Termux notes:"
+    if ! command -v ffmpeg >/dev/null 2>&1; then
+        echo "  Install ffmpeg:       pkg install ffmpeg"
+    fi
+    if [ ! -d "$HOME/storage/shared" ]; then
+        echo "  Grant storage access: termux-setup-storage"
+    else
+        echo "  Music defaults to:    $HOME/storage/shared/Music"
+    fi
+fi

@@ -74,6 +74,8 @@ def ensure_ytmusic() -> bool:
 
 
 def _ffmpeg_install_hint() -> str:
+    if os.environ.get("TERMUX_VERSION") or "com.termux" in os.environ.get("PREFIX", ""):
+        return "Install it in Termux with: pkg install ffmpeg"
     if sys.platform == "darwin":
         return "Install it with: brew install ffmpeg"
     if os.name == "nt":

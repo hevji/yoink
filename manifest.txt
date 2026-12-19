@@ -3,6 +3,7 @@ version.txt
 requirements.txt
 yoink/__init__.py
 yoink/__main__.py
+yoink/android.py
 yoink/cli.py
 yoink/config.py
 yoink/console.py

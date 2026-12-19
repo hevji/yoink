@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import __version__
+from . import __version__, android
 from .config import (
     APP_DIR,
     default_folder,
@@ -24,12 +24,35 @@ from .vpn import detect_vpn
 
 _VIDEO_FOLDER = "Movies" if sys.platform == "darwin" else "Videos"
 
-COMMON_FOLDERS = {
-    "1": Path.home() / "Downloads",
-    "2": Path.home() / _VIDEO_FOLDER,
-    "3": Path.home() / "Music",
-    "4": APP_DIR / "Downloads",
-}
+
+def _common_folders() -> dict[str, Path]:
+    """Return the built-in folder choices for the current platform."""
+    if android.is_termux():
+        music = android.public_folder("Music") or (Path.home() / "Music")
+        movies = android.public_folder("Movies") or (Path.home() / "Videos")
+        downloads = android.public_folder("Download") or (Path.home() / "Downloads")
+        return {
+            "1": music,
+            "2": movies,
+            "3": downloads,
+            "4": APP_DIR / "Downloads",
+        }
+    return {
+        "1": Path.home() / "Downloads",
+        "2": Path.home() / _VIDEO_FOLDER,
+        "3": Path.home() / "Music",
+        "4": APP_DIR / "Downloads",
+    }
+
+
+def _default_folder(audio: bool) -> Path:
+    """Pick a sensible folder when there is no saved preference."""
+    if android.is_termux():
+        folder = android.public_folder("Music" if audio else "Movies")
+        if folder is not None:
+            return folder
+        return Path.home() / ("Music" if audio else "Videos")
+    return Path.home() / "Downloads"
 
 
 def _positive_int(value: str) -> int:
@@ -121,6 +144,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="skip the automatic check for a newer version",
     )
     parser.add_argument(
+        "--browser",
+        action="store_true",
+        help="serve downloads over a local link and open the browser "
+        "(Android/Termux fallback)",
+    )
+    parser.add_argument(
         "--reset",
         action="store_true",
         help="forget the saved default folder",
@@ -143,40 +172,79 @@ def _print_usage() -> None:
     console.detail("yoink https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT")
     console.detail("yoink https://open.spotify.com/playlist/... --limit 10")
     console.detail("yoink https://music.youtube.com/playlist?list=...")
+    console.detail("yoink https://youtu.be/dQw4w9WgXcQ --audio --browser")
     console.detail("yoink --reset")
     console.blank()
     console.write("  Run 'yoink --help' for all options.")
     console.write()
 
 
-def _resolve_folder(override: str | None, config: dict) -> Path:
+def _looks_like_private_storage(path: Path) -> bool:
+    """True for folders under Termux's private ~/storage directory."""
+    try:
+        Path(path).expanduser().resolve().relative_to(
+            (Path.home() / "storage").resolve()
+        )
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def _resolve_folder(
+    override: str | None, config: dict, *, audio: bool
+) -> Path:
     if override:
         return Path(override).expanduser()
 
     saved = default_folder(config)
     if saved:
-        console.info(f"Using saved folder: {saved}")
+        if android.is_termux() and not android.can_write(saved):
+            fallback = _default_folder(audio)
+            console.warn(f"Cannot write to {saved} (Android storage permission missing).")
+            console.info(f"Using {fallback} instead.")
+            console.detail("Run 'termux-setup-storage' to restore access.")
+            return fallback
+        if android.is_termux() and not android.is_public_path(saved):
+            console.warn(f"Using saved folder: {saved}")
+            console.detail("This folder is private to Termux; Android apps may not see it.")
+            if _looks_like_private_storage(saved):
+                console.detail(
+                    "For the Music app, use ~/storage/shared/Music (after termux-setup-storage)."
+                )
+        else:
+            console.info(f"Using saved folder: {saved}")
         return saved
 
+    choices = _common_folders()
     if not sys.stdin.isatty():
-        folder = COMMON_FOLDERS["1"]
+        folder = _default_folder(audio)
         console.warn(f"No saved folder; using {folder}")
         return folder
 
     console.title("Where should downloads go?")
-    for key, path in COMMON_FOLDERS.items():
-        console.info(f"[{key}] {path}")
+    for key, path in choices.items():
+        suffix = ""
+        if android.is_termux():
+            if android.is_public_path(path):
+                suffix = "  (shared, visible in Android apps)"
+            else:
+                suffix = "  (private to Termux)"
+        console.info(f"[{key}] {path}{suffix}")
     console.info("[5] Enter a custom path")
+    if android.is_termux() and android.shared_root() is None:
+        console.blank()
+        console.warn("Android storage access is not available yet.")
+        console.detail("Run 'termux-setup-storage' to download into Music or Movies.")
     console.blank()
 
     while True:
         choice = console.ask("Choose (1-5): ")
         if choice is None:
-            folder = COMMON_FOLDERS["1"]
+            folder = choices["1"]
             console.warn(f"No input received; using {folder}")
             break
-        if choice in COMMON_FOLDERS:
-            folder = COMMON_FOLDERS[choice]
+        if choice in choices:
+            folder = choices[choice]
             break
         if choice == "5":
             raw = console.ask("Enter full path: ")
@@ -230,18 +298,69 @@ def _summary(ok: int, failures: list[str]) -> int:
     return 1
 
 
+def _wants_audio(info: UrlInfo, args: argparse.Namespace) -> bool:
+    if info.source == Source.SPOTIFY:
+        return True
+    if info.source == Source.YOUTUBE_MUSIC:
+        return not args.video
+    return args.audio
+
+
+def _after_download(
+    files: list[Path], folder: Path, args: argparse.Namespace
+) -> None:
+    """Announce new files to Android and offer the browser fallback."""
+    files = [path for path in files if path.is_file()]
+    if not files:
+        return
+
+    if not android.is_termux():
+        if args.browser:
+            android.serve_files(files, console)
+        return
+
+    scanned = android.scan_media(files)
+    if scanned:
+        console.info(f"Added {len(scanned)} file(s) to Android's media library.")
+
+    if android.is_public_path(folder):
+        if args.browser:
+            android.serve_files(files, console)
+        return
+
+    console.warn(
+        "These files are in Termux's private storage; Android apps may not see them."
+    )
+    if android.shared_root() is None:
+        console.detail("Grant storage access with: termux-setup-storage")
+    else:
+        console.detail("For the Music app, choose ~/storage/shared/Music next time.")
+
+    if args.browser:
+        android.serve_files(files, console)
+        return
+
+    should_offer = android.shared_root() is None or _looks_like_private_storage(folder)
+    if should_offer and sys.stdin.isatty():
+        if console.confirm(
+            "Open a local link so the browser can save them to Downloads?",
+            default=True,
+        ):
+            android.serve_files(files, console)
+
+
 def _download_spotify(
     info: UrlInfo,
     args: argparse.Namespace,
     folder: Path,
     downloader: Downloader,
-) -> int:
+) -> tuple[int, list[Path]]:
     from . import spotify
     from .spotify import SpotifyError
     from .ytmusic import YTMusicError, YTMusicSource
 
     if not ensure_spotify() or not ensure_ytmusic():
-        return 1
+        return 1, []
     if args.video:
         console.warn("Spotify only provides audio; downloading audio instead.")
 
@@ -251,25 +370,26 @@ def _download_spotify(
             collection = spotify.resolve(info.raw, limit=limit)
     except SpotifyError as exc:
         console.error(str(exc))
-        return 1
+        return 1, []
 
     console.title(collection.name)
     console.info(f"{len(collection.tracks)} track(s) from Spotify")
     if not _confirm_collection(collection.tracks, args):
         console.warn("Cancelled.")
-        return 0
+        return 0, []
 
     try:
         source = YTMusicSource()
     except YTMusicError as exc:
         console.error(str(exc))
-        return 1
+        return 1, []
 
     sponsorblock = _parse_sponsorblock(args.sponsorblock)
     parallel = min(args.parallel, 4) if hasattr(args, "parallel") else 1
 
     ok = 0
     failures: list[str] = []
+    files: list[Path] = []
     total = len(collection.tracks)
 
     for index, track in enumerate(collection.tracks, start=1):
@@ -295,10 +415,10 @@ def _download_spotify(
         }
         tags = {name: value for name, value in tags.items() if value}
         try:
-            downloader.download(
+            files.extend(downloader.download(
                 match.url, folder, audio=True, noplaylist=True,
                 tags=tags, sponsorblock=sponsorblock, parallel=parallel
-            )
+            ))
         except DownloadFailed as exc:
             console.error(str(exc))
             failures.append(track.display)
@@ -306,7 +426,7 @@ def _download_spotify(
 
         ok += 1
 
-    return _summary(ok, failures)
+    return _summary(ok, failures), files
 
 
 def _parse_sponsorblock(value: str | None) -> list[str] | None:
@@ -321,7 +441,7 @@ def _download_ytmusic(
     args: argparse.Namespace,
     folder: Path,
     downloader: Downloader,
-) -> int:
+) -> tuple[int, list[Path]]:
     from .ytmusic import YTMusicError, YTMusicSource
 
     audio = not args.video
@@ -333,9 +453,9 @@ def _download_ytmusic(
         if info.is_playlist and not args.no_playlist and not args.yes:
             if not console.confirm("Download all items in this playlist?", default=True):
                 console.warn("Cancelled.")
-                return 0
+                return 0, []
         try:
-            downloader.download(
+            files = downloader.download(
                 info.raw,
                 folder,
                 audio=audio,
@@ -346,11 +466,11 @@ def _download_ytmusic(
             )
         except DownloadFailed as exc:
             console.error(str(exc))
-            return 1
-        return 0
+            return 1, []
+        return 0, files
 
     if not ensure_ytmusic():
-        return 1
+        return 1, []
 
     limit = 1 if args.no_playlist else args.limit
     try:
@@ -359,16 +479,17 @@ def _download_ytmusic(
             collection = source.resolve(info, limit=limit)
     except YTMusicError as exc:
         console.error(str(exc))
-        return 1
+        return 1, []
 
     console.title(collection.name)
     console.info(f"{len(collection.tracks)} track(s) from YouTube Music")
     if not _confirm_collection(collection.tracks, args):
         console.warn("Cancelled.")
-        return 0
+        return 0, []
 
     ok = 0
     failures: list[str] = []
+    files: list[Path] = []
     total = len(collection.tracks)
 
     for index, track in enumerate(collection.tracks, start=1):
@@ -384,17 +505,17 @@ def _download_ytmusic(
         }
         tags = {name: value for name, value in tags.items() if value}
         try:
-            downloader.download(
+            files.extend(downloader.download(
                 track.url, folder, audio=audio, noplaylist=True,
                 tags=tags, sponsorblock=sponsorblock, parallel=parallel
-            )
+            ))
         except DownloadFailed as exc:
             console.error(str(exc))
             failures.append(track.display)
             continue
         ok += 1
 
-    return _summary(ok, failures)
+    return _summary(ok, failures), files
 
 
 def _download_direct(
@@ -402,17 +523,17 @@ def _download_direct(
     args: argparse.Namespace,
     folder: Path,
     downloader: Downloader,
-) -> int:
+) -> tuple[int, list[Path]]:
     if info.is_playlist and not args.no_playlist and not args.yes:
         if not console.confirm("This looks like a playlist. Download all items?", default=True):
             console.warn("Cancelled.")
-            return 0
+            return 0, []
 
     sponsorblock = _parse_sponsorblock(args.sponsorblock)
     parallel = min(args.parallel, 4) if hasattr(args, "parallel") else 1
 
     try:
-        downloader.download(
+        files = downloader.download(
             info.raw,
             folder,
             audio=args.audio,
@@ -423,8 +544,8 @@ def _download_direct(
         )
     except DownloadFailed as exc:
         console.error(str(exc))
-        return 1
-    return 0
+        return 1, []
+    return 0, files
 
 
 def _run(argv: list[str] | None) -> int:
@@ -464,14 +585,19 @@ def _run(argv: list[str] | None) -> int:
     if info.source in {Source.SPOTIFY, Source.YOUTUBE_MUSIC}:
         _warn_about_vpn()
 
-    folder = _resolve_folder(args.folder, config)
+    audio = _wants_audio(info, args)
+    folder = _resolve_folder(args.folder, config, audio=audio)
     downloader = Downloader(console, config, verbose=args.verbose)
 
     if info.source == Source.SPOTIFY:
-        return _download_spotify(info, args, folder, downloader)
-    if info.source == Source.YOUTUBE_MUSIC:
-        return _download_ytmusic(info, args, folder, downloader)
-    return _download_direct(info, args, folder, downloader)
+        code, files = _download_spotify(info, args, folder, downloader)
+    elif info.source == Source.YOUTUBE_MUSIC:
+        code, files = _download_ytmusic(info, args, folder, downloader)
+    else:
+        code, files = _download_direct(info, args, folder, downloader)
+
+    _after_download(files, folder, args)
+    return code
 
 
 def main(argv: list[str] | None = None) -> int:
