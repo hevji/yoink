@@ -18,6 +18,9 @@ A small command-line downloader for **YouTube**, **YouTube Music** and **Spotify
   pre-merged video streams.
 - An internet connection for downloads and metadata lookups.
 
+Video downloads prefer H.264/AVC1 MP4 streams so the result plays in common
+players (AV1 streams can show up as a black screen).
+
 ffmpeg:
 
 - Windows: <https://ffmpeg.org/download.html>

@@ -305,8 +305,11 @@ class _YTDLPOptionsBuilder:
             "continuedl": True,
             "overwrites": False,
             "ignoreerrors": False,
-            "retries": 5,
-            "fragment_retries": 5,
+            "retries": 10,
+            "fragment_retries": 10,
+            # Chunked HTTP downloads avoid YouTube dropping long connections
+            # with HTTP 403 halfway through a large video stream.
+            "http_chunk_size": 10 * 1024 * 1024,
             "concurrent_fragment_downloads": 4,
             "progress_hooks": [self.ui.hook],
             "postprocessor_hooks": [self.ui.postprocessor_hook],
@@ -320,7 +323,14 @@ class _YTDLPOptionsBuilder:
                 options["format"] = "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio"
         else:
             if self.ffmpeg_ready:
-                options["format"] = "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
+                # Prefer H.264/AVC1 over AV1: AV1 plays as a black screen in
+                # many players, even when the MP4 itself is valid.
+                options["format"] = (
+                    "bestvideo[ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/"
+                    "bestvideo[ext=mp4][vcodec!^=av01]+bestaudio[ext=m4a]/"
+                    "bestvideo[ext=mp4]+bestaudio[ext=m4a]/"
+                    "best[ext=mp4]/best"
+                )
                 options["merge_output_format"] = "mp4"
             else:
                 options["format"] = (

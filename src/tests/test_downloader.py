@@ -106,6 +106,19 @@ class OptionsMetadataTests(unittest.TestCase):
         self.assertTrue(options.get("writethumbnail"))
         self.assertIn("EmbedThumbnail", _metadata_pp_keys(options))
 
+    def test_video_format_prefers_h264_over_av1(self):
+        logger = downloader._QuietLogger()
+        ui = downloader._DownloadUI(mock.Mock())
+        builder = _YTDLPOptionsBuilder({}, logger, ui, Path("."))
+        options = builder.build(audio=False, noplaylist=True, tags=None)
+        selector = options["format"]
+        self.assertLess(selector.index("vcodec^=avc1"), selector.index("bestvideo[ext=mp4]+"))
+
+    def test_large_downloads_use_chunked_http_and_more_retries(self):
+        options = self._build_options()
+        self.assertGreater(options["retries"], 5)
+        self.assertGreater(options["http_chunk_size"], 0)
+
     def test_no_ffmpeg_means_no_tags(self):
         with mock.patch.object(downloader.shutil, "which", return_value=None):
             options = self._build_options(tags={"artist": "Someone"})
