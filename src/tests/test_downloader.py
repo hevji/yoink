@@ -88,6 +88,37 @@ class OptionsMetadataTests(unittest.TestCase):
         self.assertNotIn("meta_album", names)
         self.assertIn("meta_track", names)
 
+    def test_cover_art_is_embedded_by_default(self):
+        options = self._build_options()
+        self.assertTrue(options.get("writethumbnail"))
+        self.assertIn("EmbedThumbnail", _metadata_pp_keys(options))
+
+    def test_cover_art_can_be_disabled(self):
+        options = self._build_options({"embed_thumbnail": False})
+        self.assertNotIn("writethumbnail", options)
+        self.assertNotIn("EmbedThumbnail", _metadata_pp_keys(options))
+
+    def test_cover_art_is_embedded_for_video_too(self):
+        logger = downloader._QuietLogger()
+        ui = downloader._DownloadUI(mock.Mock())
+        builder = _YTDLPOptionsBuilder({}, logger, ui, Path("."))
+        options = builder.build(audio=False, noplaylist=True, tags=None)
+        self.assertTrue(options.get("writethumbnail"))
+        self.assertIn("EmbedThumbnail", _metadata_pp_keys(options))
+
+    def test_video_format_prefers_h264_over_av1(self):
+        logger = downloader._QuietLogger()
+        ui = downloader._DownloadUI(mock.Mock())
+        builder = _YTDLPOptionsBuilder({}, logger, ui, Path("."))
+        options = builder.build(audio=False, noplaylist=True, tags=None)
+        selector = options["format"]
+        self.assertLess(selector.index("vcodec^=avc1"), selector.index("bestvideo[ext=mp4]+"))
+
+    def test_large_downloads_use_chunked_http_and_more_retries(self):
+        options = self._build_options()
+        self.assertGreater(options["retries"], 5)
+        self.assertGreater(options["http_chunk_size"], 0)
+
     def test_no_ffmpeg_means_no_tags(self):
         with mock.patch.object(downloader.shutil, "which", return_value=None):
             options = self._build_options(tags={"artist": "Someone"})

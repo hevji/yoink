@@ -121,6 +121,21 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="KBPS",
         help="audio bitrate (default: from config, normally 192)",
     )
+    cover = parser.add_mutually_exclusive_group()
+    cover.add_argument(
+        "--cover",
+        dest="embed_thumbnail",
+        action="store_true",
+        default=None,
+        help="embed cover art in downloaded files (default: from config, normally on)",
+    )
+    cover.add_argument(
+        "--no-cover",
+        dest="embed_thumbnail",
+        action="store_false",
+        default=None,
+        help="do not embed cover art",
+    )
     parser.add_argument(
         "--sponsorblock",
         metavar="CATS",
@@ -573,6 +588,8 @@ def _run(argv: list[str] | None) -> int:
     config = load_config()
     if args.quality:
         config["audio_quality"] = args.quality
+    if args.embed_thumbnail is not None:
+        config["embed_thumbnail"] = args.embed_thumbnail
 
     if not args.no_update_check:
         maybe_check_for_update(console, config)

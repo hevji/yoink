@@ -18,6 +18,9 @@ A small command-line downloader for **YouTube**, **YouTube Music** and **Spotify
   pre-merged video streams.
 - An internet connection for downloads and metadata lookups.
 
+Video downloads prefer H.264/AVC1 MP4 streams so the result plays in common
+players (AV1 streams can show up as a black screen).
+
 ffmpeg:
 
 - Windows: <https://ffmpeg.org/download.html>
@@ -152,6 +155,7 @@ yoink https://youtu.be/dQw4w9WgXcQ --audio --browser
 | `--no-playlist` | Download only the first item of a playlist |
 | `-y`, `--yes` | Skip the playlist confirmation prompt |
 | `--quality KBPS` | Audio bitrate: 128, 192, 256 or 320 |
+| `--cover` / `--no-cover` | Embed cover art (default: on, from config) |
 | `--sponsorblock CATS` | SponsorBlock categories to remove |
 | `--parallel N` | Concurrent playlist downloads (max 4) |
 | `--verbose` | Show the yt-dlp output that is normally hidden |
@@ -195,12 +199,13 @@ points):
   "audio_quality": "192",
   "embed_metadata": true,
   "extra_metadata": true,
-  "embed_thumbnail": false
+  "embed_thumbnail": true
 }
 ```
 
 Only `default_folder` is needed; the rest fall back to the defaults above.
-`embed_thumbnail: true` downloads cover art and embeds it in audio files.
+`embed_thumbnail` (on by default) downloads cover art and embeds it in the
+downloaded file; use `--no-cover` or set it to `false` to opt out.
 On Termux, point `default_folder` at shared storage (for example
 `~/storage/shared/Music`) so Android apps can see the downloads.
 
@@ -210,6 +215,7 @@ With ffmpeg installed, `embed_metadata` (on by default) writes yt-dlp's metadata
 into every file, where music players and file managers can read it:
 
 - Title, artist/creator, album, album artist, track number, date, genre
+- Cover art (embedded thumbnail, on by default)
 - Full video description and source URL
 - Publisher (the channel), language, copyright/licence when available
 - View and like counts
@@ -219,7 +225,8 @@ into every file, where music players and file managers can read it:
 
 Spotify and YouTube Music downloads additionally get the song's resolved
 artist, album and track number stamped in, so those files sort correctly in
-music players. Cover art can be embedded with `"embed_thumbnail": true`.
+music players. Cover art is embedded by default; disable it with `--no-cover`
+or `"embed_thumbnail": false`.
 
 ## Project layout
 
