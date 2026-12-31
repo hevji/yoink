@@ -333,7 +333,7 @@ class _YTDLPOptionsBuilder:
         from yt_dlp.postprocessor.metadataparser import MetadataParserPP
 
         embed_metadata = bool(self.config.get("embed_metadata", True))
-        embed_thumbnail = bool(self.config.get("embed_thumbnail", False))
+        embed_thumbnail = bool(self.config.get("embed_thumbnail", True))
         extra_tags = self.config.get("extra_metadata")
         extra_tags = True if extra_tags is None else bool(extra_tags)
 

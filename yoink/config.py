@@ -26,7 +26,7 @@ DEFAULTS: dict[str, Any] = {
     "audio_quality": "192",
     "embed_metadata": True,
     "extra_metadata": True,
-    "embed_thumbnail": False,
+    "embed_thumbnail": True,
     "last_update_check": None,
     "skipped_update_version": None,
 }
